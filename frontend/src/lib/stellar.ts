@@ -22,13 +22,13 @@ import {
   Account,
   BASE_FEE,
   Contract,
-  Networks,
   SorobanRpc,
   TransactionBuilder,
   scValToNative,
   xdr,
 } from "@stellar/stellar-sdk";
 import { formatAmount, getAsset, toBaseUnits, type AssetCode } from "./assets";
+import { getFrontendConfig, NETWORK_CONFIG, type NetworkName } from "./config";
 import {
   ContractReadError,
   SubmissionError,
@@ -39,32 +39,14 @@ import {
 } from "./errors";
 
 // ---------------------------------------------------------------------------
-// Network config
+// Network config (validated via lib/config.ts, issue #543)
 // ---------------------------------------------------------------------------
 
-export type NetworkName = "testnet" | "mainnet" | "standalone";
+export type { NetworkName };
 
-const NETWORK_CONFIG = {
-  testnet: {
-    networkPassphrase: Networks.TESTNET,
-    rpcUrl: "https://soroban-testnet.stellar.org",
-    horizonUrl: "https://horizon-testnet.stellar.org",
-  },
-  mainnet: {
-    networkPassphrase: Networks.PUBLIC,
-    rpcUrl: "https://soroban-mainnet.stellar.org",
-    horizonUrl: "https://horizon.stellar.org",
-  },
-  standalone: {
-    networkPassphrase: Networks.STANDALONE,
-    rpcUrl: "http://localhost:8000/soroban/rpc",
-    horizonUrl: "http://localhost:8000",
-  },
-} as const;
+const runtimeConfig = getFrontendConfig();
 
-const rawNetwork = import.meta.env.VITE_NETWORK as NetworkName | undefined;
-export const ACTIVE_NETWORK: NetworkName =
-  rawNetwork && rawNetwork in NETWORK_CONFIG ? rawNetwork : "testnet";
+export const ACTIVE_NETWORK: NetworkName = runtimeConfig.network;
 
 const baseNetworkConfig = NETWORK_CONFIG[ACTIVE_NETWORK];
 export const networkPassphrase = baseNetworkConfig.networkPassphrase;
@@ -91,11 +73,11 @@ export const explorerContractUrl = (contractId: string): string =>
 // ---------------------------------------------------------------------------
 
 export const CONTRACT_ADDRESSES = {
-  escrow: import.meta.env.VITE_ESCROW_CONTRACT_ID ?? "",
-  dispute: import.meta.env.VITE_DISPUTE_CONTRACT_ID ?? "",
-  reputation: import.meta.env.VITE_REPUTATION_CONTRACT_ID ?? "",
+  escrow: runtimeConfig.contracts.escrow,
+  dispute: runtimeConfig.contracts.dispute,
+  reputation: runtimeConfig.contracts.reputation,
   /** USDC issued by Circle on Stellar */
-  usdc: import.meta.env.VITE_USDC_CONTRACT_ID ?? "",
+  usdc: runtimeConfig.contracts.usdc,
 } as const;
 
 export const server = new SorobanRpc.Server(rpcUrl, {
