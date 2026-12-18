@@ -313,3 +313,158 @@ jobs:
           cargo install cargo-audit --locked
           cargo audit
 
+  # SDK build, typecheck, coverage, and copy-drift verification (issue #548).
+  sdk:
+    name: SDK – typecheck, build, test & drift check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: packages/sdk/package-lock.json
+
+      - name: Install SDK dependencies
+        working-directory: packages/sdk
+        run: npm ci
+
+      - name: Typecheck SDK
+        working-directory: packages/sdk
+        run: npm run typecheck
+
+      - name: Build SDK & verify package artifacts
+        working-directory: packages/sdk
+        run: |
+          npm run build
+          test -f dist/index.js
+          test -f dist/index.d.ts
+
+      - name: Run SDK tests with coverage
+        working-directory: packages/sdk
+        run: npm run test:coverage
+
+      - name: Check SDK copy drift (backend & frontend)
+        run: node scripts/sync-sdk.js --check
+
+  # Real backend + Postgres integration e2e suite (issue #546).
+  e2e-backend:
+    name: E2E – Backend & Lifecycle Integration
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: freelance_stellar
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d freelance_stellar"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      NODE_ENV: test
+      PORT: "3000"
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/freelance_stellar
+      JWT_SECRET: ci-e2e-test-secret-do-not-use-in-production-32chars
+      STELLAR_NETWORK: standalone
+      SOROBAN_RPC_URL: http://localhost:8000/soroban/rpc
+      ESCROW_CONTRACT_ID: CALNRFGMUI7MLNLWO445U2BSDENF6DENURHXXFFRT6PV5GSOQX7GZGP7
+      DISPUTE_CONTRACT_ID: CB24TF5GPP7EA6VWK4KZWBHHSY6FWNV3DKOGSZSDK347EODGGNPN7IMF
+      REPUTATION_CONTRACT_ID: CA5GXR4LVH5DYGB2RZDFAM3VNJW6LQ5EKUKURSLZBJGAH7LFJAOHKSET
+      USDC_CONTRACT_ID: CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA
+      XLM_CONTRACT_ID: CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC
+      DEFAULT_ASSET: USDC
+      ALLOW_UNAUTHENTICATED_METRICS: "true"
+      INDEXER_POLL_INTERVAL_MS: "60000"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install & migrate backend
+        working-directory: backend
+        run: |
+          npm ci
+          npx prisma generate
+          npx prisma migrate deploy
+
+      - name: Run lifecycle e2e suite
+        working-directory: backend
+        run: npm run test:e2e
+
+      - name: Build & smoke-test live backend API against Postgres
+        working-directory: backend
+        run: |
+          npm run build
+          mkdir -p ../artifacts/e2e-backend
+          node dist/server.js > ../artifacts/e2e-backend/server.log 2>&1 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 20); do
+            if curl -sf http://localhost:3000/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://localhost:3000/health
+          curl -sf http://localhost:3000/api/jobs >/dev/null
+
+      - name: Upload backend e2e logs on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-backend-logs
+          path: artifacts/e2e-backend
+          if-no-files-found: warn
+
+  # Browser Playwright e2e suite (issue #546).
+  e2e-frontend:
+    name: E2E – Frontend Playwright
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright e2e tests
+        run: npx playwright test --project=chromium
+
+      - name: Upload Playwright failure artifacts
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          if-no-files-found: warn
+
+

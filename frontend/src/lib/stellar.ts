@@ -42,7 +42,7 @@ import {
 // Network config
 // ---------------------------------------------------------------------------
 
-export type NetworkName = "testnet" | "mainnet";
+export type NetworkName = "testnet" | "mainnet" | "standalone";
 
 const NETWORK_CONFIG = {
   testnet: {
@@ -55,18 +55,27 @@ const NETWORK_CONFIG = {
     rpcUrl: "https://soroban-mainnet.stellar.org",
     horizonUrl: "https://horizon.stellar.org",
   },
+  standalone: {
+    networkPassphrase: Networks.STANDALONE,
+    rpcUrl: "http://localhost:8000/soroban/rpc",
+    horizonUrl: "http://localhost:8000",
+  },
 } as const;
 
+const rawNetwork = import.meta.env.VITE_NETWORK as NetworkName | undefined;
 export const ACTIVE_NETWORK: NetworkName =
-  (import.meta.env.VITE_NETWORK as NetworkName) ?? "testnet";
+  rawNetwork && rawNetwork in NETWORK_CONFIG ? rawNetwork : "testnet";
 
-export const { networkPassphrase, rpcUrl, horizonUrl } =
-  NETWORK_CONFIG[ACTIVE_NETWORK];
+const baseNetworkConfig = NETWORK_CONFIG[ACTIVE_NETWORK];
+export const networkPassphrase = baseNetworkConfig.networkPassphrase;
+export const rpcUrl = import.meta.env.VITE_SOROBAN_RPC_URL || baseNetworkConfig.rpcUrl;
+export const horizonUrl = import.meta.env.VITE_HORIZON_URL || baseNetworkConfig.horizonUrl;
 
 /** stellar.expert uses `public` (not `mainnet`) in its explorer paths. */
 const EXPLORER_HOST: Record<NetworkName, string> = {
   testnet: "https://stellar.expert/explorer/testnet",
   mainnet: "https://stellar.expert/explorer/public",
+  standalone: "http://localhost:8000",
 };
 
 /** Link to a transaction on stellar.expert for the active network. */
@@ -89,7 +98,9 @@ export const CONTRACT_ADDRESSES = {
   usdc: import.meta.env.VITE_USDC_CONTRACT_ID ?? "",
 } as const;
 
-export const server = new SorobanRpc.Server(rpcUrl, { allowHttp: false });
+export const server = new SorobanRpc.Server(rpcUrl, {
+  allowHttp: rpcUrl.startsWith("http://"),
+});
 
 // ---------------------------------------------------------------------------
 // Read-only simulation source

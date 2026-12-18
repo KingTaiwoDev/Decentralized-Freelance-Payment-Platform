@@ -98,7 +98,9 @@ export async function checkIndexerLagAlert(
     try {
       const rpc =
         options.rpcServer ??
-        new SorobanRpc.Server(config.SOROBAN_RPC_URL, { allowHttp: false });
+        new SorobanRpc.Server(config.SOROBAN_RPC_URL, {
+          allowHttp: config.SOROBAN_RPC_URL.startsWith("http://"),
+        });
       const tip = await rpc.getLatestLedger();
       latestLedger = tip.sequence;
     } catch (err) {
